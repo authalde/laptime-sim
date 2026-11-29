@@ -43,13 +43,10 @@ namespace lapsim {
                 return 4.0 * (p.wheel_inertia + p.gear_ratio * p.gear_ratio * p.motor_inertia) /
                        (p.wheel_radius * p.wheel_radius);
             }
-            /** Drive force from the motors at speed v (torque limit, then power limit) [N]. */
+            /** Drive force from the motors at speed v (torque envelope and power limit) [N]. */
             double drive_force(double v) const {
-                double force = 4.0 * p.max_motor_torque * p.gear_ratio * p.drivetrain_efficiency / p.wheel_radius;
-                if (p.max_power_total > 0.0) {
-                    force = std::min(force, p.max_power_total * p.drivetrain_efficiency / std::max(v, 0.1));
-                }
-                return force;
+                // the motors cut out at the rpm ceiling; stay just below it so the speed settles there
+                return vehicle_model::motor_drive_force(std::min(v, 0.999 * top_speed()), p);
             }
             /** Share of the tire force budget left for the longitudinal direction (friction ellipse). */
             double ellipse(double v, double curvature) const {

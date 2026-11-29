@@ -34,7 +34,7 @@ static bool holds_circle(Parameters const &p, double v, double R) {
         double const heading_err = wrap(std::atan2(dy, dx) + PI / 2.0 - s.car.yaw);
         in.steering_angle = std::clamp(std::atan(wheelbase / R) + 0.15 * radial + 0.8 * heading_err, -0.6, 0.6);
         double const speed = std::hypot(s.car.vx, s.car.vy);
-        in.torque_target.fill(std::clamp(15.0 * (v - speed), -p.max_motor_torque, p.max_motor_torque));
+        in.torque_target.fill(std::clamp(100.0 * (v - speed), -p.max_motor_torque, p.max_motor_torque));
         integrate(dt, s, in, p);
         if (t > T / 2.0) {
             worst = std::max(worst, std::abs(radial));
@@ -44,7 +44,11 @@ static bool holds_circle(Parameters const &p, double v, double R) {
     return worst < 0.5 && min_v > v - 0.3;
 }
 
-static double max_lateral(Parameters const &p, double v) {
+static double max_lateral(Parameters p, double v) {
+    // Only the tire limit counts here: unlimited drive, so that drag and the 80 kW limit cannot end the test early.
+    p.max_motor_torque = 60.0;
+    p.max_power_total = 0.0;
+    p.max_motor_speed = 0.0;
     double lo = 0.3 * G;
     double hi = std::min(3.5 * G, v * v / 4.0);// radius >= 4 m (steering range)
     if (!holds_circle(p, v, v * v / lo)) return lo;
