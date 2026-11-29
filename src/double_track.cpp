@@ -25,6 +25,46 @@ namespace vehicle_model {
             return d * std::sin(c * std::atan(bs - (e * (bs - std::atan(bs)))));
         }
 
+        /** Tire curves of one wheel at its current load (peak mu already scaled for the road). */
+        struct WheelTire {
+            TireCurve longitudinal, lateral;
+        };
+
+        auto wheel_tire(Parameters const &p, double load, bool front) -> WheelTire {
+            auto const &profile = p.tire_profile;
+            if (profile.empty()) {
+                // scalar fallback: mu falls linearly with load, lateral stiffness from the axle stiffness
+                double const wheelbase = p.length_front + p.length_rear;
+                double const static_wheel_load = p.mass * 9.81 / 4.0;
+                double const mu = p.friction_coefficient *
+                                  std::max(0.3, 1.0 - p.load_sensitivity * (load / static_wheel_load - 1.0));
+                double const static_load = p.mass * 9.81 * (front ? p.length_rear : p.length_front) / (2.0 * wheelbase);
+                double const stiffness = (front ? p.cornering_stiffness_front : p.cornering_stiffness_rear) / 2.0;
+                return {{mu, p.tire_b_longitudinal, p.tire_c_longitudinal, p.tire_e_longitudinal},
+                        {mu, stiffness / (p.tire_c_lateral * p.friction_coefficient * static_load), p.tire_c_lateral,
+                         p.tire_e_lateral}};
+            }
+            auto lerp = [](TireCurve const &a, TireCurve const &b, double f) {
+                return TireCurve{std::lerp(a.mu, b.mu, f), std::lerp(a.b, b.b, f), std::lerp(a.c, b.c, f), std::lerp(a.e, b.e, f)};
+            };
+            WheelTire tire;
+            auto upper = std::lower_bound(profile.begin(), profile.end(), load, [](TireLoadPoint const &row, double value) {
+                return row.normal_load < value;
+            });
+            if (upper == profile.begin()) {
+                tire = {upper->longitudinal, upper->lateral};
+            } else if (upper == profile.end()) {
+                tire = {profile.back().longitudinal, profile.back().lateral};
+            } else {
+                auto lower = std::prev(upper);
+                double const f = (load - lower->normal_load) / (upper->normal_load - lower->normal_load);
+                tire = {lerp(lower->longitudinal, upper->longitudinal, f), lerp(lower->lateral, upper->lateral, f)};
+            }
+            tire.longitudinal.mu *= p.tire_road_factor;
+            tire.lateral.mu *= p.tire_road_factor;
+            return tire;
+        }
+
         /** Create an intermediate RK state.
          * @param state Packed state.
          * @param derivative Packed state derivative.
@@ -116,7 +156,6 @@ namespace vehicle_model {
                 y{p.track_front / 2.0, p.track_rear / 2.0, -p.track_front / 2.0, -p.track_rear / 2.0};
 
             double const inertia = p.wheel_inertia + (p.gear_ratio * p.gear_ratio * p.motor_inertia);
-            double const wheelbase = p.length_front + p.length_rear;
 
             // Rolling resistance: constant Crr * vertical load, faded out near standstill.
             double const total_load = std::accumulate(loads.begin(), loads.end(), 0.0);
@@ -137,26 +176,17 @@ namespace vehicle_model {
                 double const denominator = std::max(std::abs(wheel_vx), p.slip_regularization_speed);
                 double const slip = (p.wheel_radius * q.at(6 + i) - wheel_vx) / denominator;
                 double const alpha = std::atan2(wheel_vy, denominator);
-                // Load sensitivity: mu falls linearly with load relative to the static wheel load.
-                double const static_wheel_load = p.mass * 9.81 / 4.0;
-                double const mu = p.friction_coefficient *
-                                  std::max(0.3, 1.0 - p.load_sensitivity * (loads.at(i) / static_wheel_load - 1.0));
-                double const peak = mu * loads.at(i);
                 bool const front = (i % 2 == 0);
-                double const static_load = p.mass * 9.81 * (front ? p.length_rear : p.length_front) / (2.0 * wheelbase);
-                double const stiffness = (front ? p.cornering_stiffness_front : p.cornering_stiffness_rear) / 2.0;
-                double const lateral_b = stiffness / (p.tire_c_lateral * p.friction_coefficient * static_load);
+                auto const tire = wheel_tire(p, loads.at(i), front);
+                double const peak_x = tire.longitudinal.mu * loads.at(i);
+                double const peak_y = tire.lateral.mu * loads.at(i);
 
-                double wheel_fx =
-                    magic_formula(slip, p.tire_b_longitudinal, p.tire_c_longitudinal, peak, p.tire_e_longitudinal);
-                double wheel_fy = -magic_formula(alpha, lateral_b, p.tire_c_lateral, peak, p.tire_e_lateral);
-
-                // Combined slip: both force components share the same friction budget.
-                double const magnitude = std::hypot(wheel_fx, wheel_fy);
-                if (magnitude > peak && magnitude > 0.0) {
-                    wheel_fx *= peak / magnitude;
-                    wheel_fy *= peak / magnitude;
-                }
+                // Combined slip: normalised curves share one friction ellipse, with separate peaks per direction.
+                double const nx = magic_formula(slip, tire.longitudinal.b, tire.longitudinal.c, 1.0, tire.longitudinal.e);
+                double const ny = -magic_formula(alpha, tire.lateral.b, tire.lateral.c, 1.0, tire.lateral.e);
+                double const ellipse = std::max(1.0, std::hypot(nx, ny));
+                double const wheel_fx = peak_x * nx / ellipse;
+                double const wheel_fy = peak_y * ny / ellipse;
 
                 double const body_fx = (cosine * wheel_fx) - (sine * wheel_fy);
                 double const body_fy = (sine * wheel_fx) + (cosine * wheel_fy);
@@ -267,11 +297,17 @@ namespace vehicle_model {
             double const max_load = *std::max_element(loads.begin(), loads.end());
             double const wheel_inertia =
                 parameters.wheel_inertia + (parameters.gear_ratio * parameters.gear_ratio * parameters.motor_inertia);
-            double const slope = parameters.tire_b_longitudinal * parameters.tire_c_longitudinal *
-                                 parameters.friction_coefficient * max_load;
+            double stiffest = parameters.tire_b_longitudinal * parameters.tire_c_longitudinal * parameters.friction_coefficient;
+            if (!parameters.tire_profile.empty()) {
+                stiffest = 0.0;
+                for (auto const &row : parameters.tire_profile) {
+                    stiffest = std::max(stiffest, row.longitudinal.b * row.longitudinal.c * row.longitudinal.mu * parameters.tire_road_factor);
+                }
+            }
+            double const slope = stiffest * max_load;
             // Conservative stability bound for the stiff wheel/tire coupling near zero slip.
             double const stable_step =
-                0.5 * parameters.slip_regularization_speed /
+                0.5 * std::max(std::abs(q[3]), parameters.slip_regularization_speed) /
                 (std::max(slope, 1.0) *
                  (parameters.wheel_radius * parameters.wheel_radius / wheel_inertia + 4.0 / parameters.mass));
             double const step = std::min({parameters.integration_step, stable_step, delta_time - elapsed});

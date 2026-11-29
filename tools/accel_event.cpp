@@ -30,9 +30,9 @@ static Result run(Parameters const &p, double slip_target, double gain) {
 int main(int argc, char **argv) {
     Parameters p;
     if (argc > 1) p.max_power_total = std::atof(argv[1]);
-    if (argc > 2) p.friction_coefficient = std::atof(argv[2]);
-    std::printf("power=%.0f W  mu=%.2f   (real car: 3.507 s, 34.4 m/s)\n", p.max_power_total, p.friction_coefficient);
-    for (double target : {0.05, 0.08, 0.10, 0.12, 0.15, 0.20}) {
+    if (argc > 2) p.tire_road_factor = std::atof(argv[2]);
+    std::printf("power=%.0f W  road factor=%.3f   (real car: 3.507 s, 34.4 m/s)\n", p.max_power_total, p.tire_road_factor);
+    for (double target : {0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.12}) {
         auto r = run(p, target, 200.0);
         std::printf("slip target %.2f -> t75 = %.3f s, v = %.1f m/s (%.0f km/h)\n", target, r.time, r.speed, r.speed * 3.6);
     }

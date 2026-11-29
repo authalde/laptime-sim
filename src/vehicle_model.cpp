@@ -5,6 +5,19 @@
 #include <string>
 
 namespace vehicle_model {
+    auto default_tire_profile() -> std::vector<TireLoadPoint> {
+        // {load, {mu, b, c, e} longitudinal, {mu, b, c, e} lateral}
+        return {
+            {250.0, {2.95873, 40.99821, 1.53447, 0.0}, {2.70265, 13.94478, 1.49955, 0.00600}},
+            {500.0, {2.97686, 43.93244, 1.53305, 0.0}, {2.60835, 12.50871, 1.49791, 0.01041}},
+            {750.0, {2.99054, 42.55113, 1.53161, 0.0}, {2.51372, 10.61892, 1.49424, 0.01043}},
+            {1080.0, {2.99684, 38.07477, 1.53042, 0.0}, {2.38835, 8.30061, 1.48446, 0.0}},
+            {1500.0, {2.98735, 31.27327, 1.53461, 0.0}, {2.22853, 6.08040, 1.47784, 0.0}},
+            {2000.0, {2.96181, 23.50238, 1.54664, 0.0}, {2.03508, 4.38198, 1.48075, 0.0}},
+            {2500.0, {2.93695, 16.73532, 1.56606, 0.0}, {1.83678, 3.33409, 1.49929, 0.0}},
+        };
+    }
+
     void validate_parameters(Parameters const &parameters) {
         auto positive = [](char const *name, double value) {
             if (!std::isfinite(value) || value <= 0.0) {
@@ -22,6 +35,20 @@ namespace vehicle_model {
             }
         };
 
+        positive("tire_road_factor", parameters.tire_road_factor);
+        for (std::size_t i = 0; i < parameters.tire_profile.size(); ++i) {
+            auto const &row = parameters.tire_profile[i];
+            positive("tire_profile.normal_load", row.normal_load);
+            for (TireCurve const *curve : {&row.longitudinal, &row.lateral}) {
+                positive("tire_profile.mu", curve->mu);
+                positive("tire_profile.b", curve->b);
+                positive("tire_profile.c", curve->c);
+                nonnegative("tire_profile.e", curve->e);
+            }
+            if (i > 0 && row.normal_load <= parameters.tire_profile[i - 1].normal_load) {
+                throw std::invalid_argument("vehicle.tire_profile must be sorted by increasing normal_load");
+            }
+        }
         positive("mass", parameters.mass);
         positive("inertia", parameters.inertia);
         positive("length_front", parameters.length_front);

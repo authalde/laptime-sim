@@ -50,16 +50,13 @@ static bool holds(Parameters const &p, double v_target, double &worst_err) {
 
 int main(int argc, char **argv) {
     Parameters p;
-    if (argc > 1) p.friction_coefficient = std::atof(argv[1]);
-    if (argc > 2) p.cornering_stiffness_front = std::atof(argv[2]);
-    if (argc > 3) p.cornering_stiffness_rear = std::atof(argv[3]);
-    if (argc > 4) R = std::atof(argv[4]);
+    if (argc > 1) p.tire_road_factor = std::atof(argv[1]);
+    if (argc > 2) R = std::atof(argv[2]);
     double best = 0.0, err = 0.0;
     for (double v = 6.0; v <= 45.0; v += 0.1) {
         if (holds(p, v, err)) best = v;
         else if (best > 0.0 && v > best + 0.5) break;
     }
-    std::printf("mu=%.2f Caf=%.0f Car=%.0f -> v=%.1f m/s, ay=%.2f g, lap %.3f s   (skidpad R=9.125: real 4.779 s, 1.61 g; R=%.1f)\n",
-                p.friction_coefficient, p.cornering_stiffness_front, p.cornering_stiffness_rear, best,
-                best * best / R / 9.81, 2 * PI * R / best, R);
+    std::printf("road factor=%.3f -> v=%.1f m/s, ay=%.2f g, lap %.3f s   (skidpad R=9.125: real 4.779 s, 1.61 g; R=%.1f)\n",
+                p.tire_road_factor, best, best * best / R / 9.81, 2 * PI * R / best, R);
 }

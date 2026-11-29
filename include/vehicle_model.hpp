@@ -5,8 +5,26 @@
 #define LAPTIME_VEHICLE_MODEL_HPP
 
 #include <array>
+#include <vector>
 
 namespace vehicle_model {
+
+    /** Reduced, symmetric Magic Formula curve: F = mu * load * sin(c * atan(b*s - e*(b*s - atan(b*s)))). */
+    struct TireCurve {
+        double mu{};// peak force / load
+        double b{}, c{}, e{};
+    };
+
+    /** Longitudinal (slip ratio) and lateral (slip angle in rad) curves fitted at one wheel load. */
+    struct TireLoadPoint {
+        double normal_load{};// [N]
+        TireCurve longitudinal, lateral;
+    };
+
+    /** Tire curves from the vehicle-dynamics team's MF6.1 set (68 kPa, zero camber), 7 loads from 250 to 2500 N.
+     * Copied from config/simulation/simulation_parameters.yaml of autonomous-system-26, branch
+     * feature/slip-controll-and-power-limiter-for-dual-track-model-AS-0. Test-rig values: scale with tire_road_factor. */
+    auto default_tire_profile() -> std::vector<TireLoadPoint>;
 
     struct Parameters {
         double mass = 256;// [kg] car + 68 kg driver: 123 kg front + 133 kg rear (provided)
@@ -38,8 +56,15 @@ namespace vehicle_model {
         double motor_inertia = 0.0002;// [kg*m^2], reflected through gear_ratio^2
         double drivetrain_efficiency = 1.0;
 
+        /** Tire curves by wheel load, sorted ascending; the peak force scales with the actual wheel load.
+         * If empty, the scalar parameters below (friction_coefficient, load_sensitivity, cornering stiffness and
+         * tire_*) are used instead. */
+        std::vector<TireLoadPoint> tire_profile = default_tire_profile();
+        /** Road scaling of the test-rig peak forces (mu). FITTED to the skidpad and the 75 m run, see README. */
+        double tire_road_factor = 0.58;
+        // Fallback tire model, used only when tire_profile is empty:
         double friction_coefficient = 1.6;// mu at the static wheel load
-        double load_sensitivity = 0.2;// PLACEHOLDER: relative mu drop per unit relative load increase; 0 disables
+        double load_sensitivity = 0.2;// relative mu drop per unit relative load increase; 0 disables
         double tire_b_longitudinal = 10.0;
         double tire_c_longitudinal = 1.65;
         double tire_e_longitudinal = 0.0;
