@@ -64,7 +64,36 @@ static void braking_before_a_hairpin_is_physical() {
     }
 }
 
+static void synthetic_envelope_gives_analytic_circle_time() {
+    SolverParameters p;
+    p.envelope = Envelope{{2.0, 40.0}, {15.0, 15.0}, {12.0, 12.0}, {15.0, 15.0}};
+    // constant 15 m/s^2: v = sqrt(ay R), lap = 2 pi R / v
+    double const R = 12.0;
+    double const expected = 2.0 * 3.14159265 * R / std::sqrt(15.0 * R);
+    NEAR(solve(circle(R, 0.25), p).lap_time, expected, 0.02);
+}
+
+static void envelope_interpolation_clamps() {
+    std::vector<double> x{10.0, 20.0}, y{1.0, 3.0};
+    NEAR(Envelope::interp(x, y, 15.0), 2.0, 1e-12);
+    NEAR(Envelope::interp(x, y, 5.0), 1.0, 1e-12);
+    NEAR(Envelope::interp(x, y, 99.0), 3.0, 1e-12);
+}
+
+static void generated_envelope_matches_transient_circles() {
+    std::ifstream f("envelope/default.csv");
+    if (!f) { std::printf("skip: envelope/default.csv missing\n"); return; }
+    SolverParameters p;
+    p.envelope = read_envelope_csv("envelope/default.csv");
+    NEAR(solve(circle(9.125, 0.25), p).lap_time, 4.818, 0.06);// transient model, skidpad
+    NEAR(solve(circle(20.0, 0.25), p).lap_time, 6.981, 0.10);// transient model, R = 20 m
+    NEAR(solve(circle(40.0, 0.25), p).lap_time, 9.24, 0.12);// transient model, R = 40 m (limit between 27.0 and 27.5 m/s)
+}
+
 int main() {
+    synthetic_envelope_gives_analytic_circle_time();
+    envelope_interpolation_clamps();
+    generated_envelope_matches_transient_circles();
     accel_and_skidpad_match_transient_model();
     speed_never_exceeds_limits();
     resampled_circle_has_right_curvature();

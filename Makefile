@@ -30,3 +30,6 @@ build/skidpad: tools/skidpad.cpp $(LIB_OBJ)
 
 build/lapsim_cli: tools/lapsim_cli.cpp $(LIB_OBJ)
 	$(CXX) $(CXXFLAGS) $^ -o $@
+
+build/make_envelope: tools/make_envelope.cpp $(LIB_OBJ)
+	$(CXX) $(CXXFLAGS) $^ -o $@

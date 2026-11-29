@@ -15,6 +15,7 @@ namespace lapsim {
         struct Car {
             vehicle_model::Parameters const &p;
             double grip_lat, grip_lon;
+            Envelope const *env;
 
             double normal_load(double v) const {
                 return p.mass * g + 0.5 * p.air_density * p.frontal_aera * v * v * p.downforce_coefficient;
@@ -26,7 +27,16 @@ namespace lapsim {
             double drag(double v) const { return 0.5 * p.air_density * p.drag * p.frontal_aera * v * v; }
             double rolling(double v) const { return p.rolling_resistance_coefficient * normal_load(v); }
             double resistance(double v) const { return drag(v) + rolling(v); }
-            double lateral_limit(double v) const { return grip_lat * mu(v) * normal_load(v) / p.mass; }// [m/s^2]
+            double lateral_limit(double v) const {// [m/s^2]
+                return env ? Envelope::interp(env->v, env->ay, v) : grip_lat * mu(v) * normal_load(v) / p.mass;
+            }
+            /** Maximum tire force when accelerating / braking at speed v [N]. */
+            double traction_force(double v) const {
+                return env ? p.mass * Envelope::interp(env->v, env->ax_acc, v) : grip_lon * mu(v) * normal_load(v);
+            }
+            double braking_force(double v) const {
+                return env ? p.mass * Envelope::interp(env->v, env->ax_dec, v) : grip_lon * mu(v) * normal_load(v);
+            }
             double top_speed() const { return p.max_motor_speed > 0.0 ? p.max_motor_speed / p.gear_ratio * p.wheel_radius : 80.0; }
             /** Rotating inertia of wheels and motors as equivalent mass [kg]. */
             double rotating_mass() const {
@@ -47,13 +57,13 @@ namespace lapsim {
                 return std::sqrt(std::max(0.0, 1.0 - ratio * ratio));
             }
             double accel(double v, double curvature) const {
-                double const traction = grip_lon * mu(v) * normal_load(v) * ellipse(v, curvature);
+                double const traction = traction_force(v) * ellipse(v, curvature);
                 double const by_power = (drive_force(v) - resistance(v)) / (p.mass + rotating_mass());
                 double const by_traction = (traction - resistance(v)) / p.mass;
                 return std::min(by_power, by_traction);
             }
             double decel(double v, double curvature) const {
-                return (grip_lon * mu(v) * normal_load(v) * ellipse(v, curvature) + resistance(v)) / p.mass;
+                return (braking_force(v) * ellipse(v, curvature) + resistance(v)) / p.mass;
             }
             /** Highest speed at which the lateral grip carries the curvature. */
             double corner_speed(double curvature) const {
@@ -162,9 +172,49 @@ namespace lapsim {
         return t;
     }
 
+    double Envelope::interp(std::vector<double> const &x, std::vector<double> const &y, double at) {
+        if (x.empty() || x.size() != y.size()) throw std::invalid_argument("envelope table is empty or inconsistent");
+        if (at <= x.front()) return y.front();
+        if (at >= x.back()) return y.back();
+        std::size_t i = static_cast<std::size_t>(std::upper_bound(x.begin(), x.end(), at) - x.begin());
+        double const f = (at - x[i - 1]) / (x[i] - x[i - 1]);
+        return y[i - 1] + f * (y[i] - y[i - 1]);
+    }
+
+    auto read_envelope_csv(std::string const &path) -> Envelope {
+        std::ifstream in(path);
+        if (!in) throw std::runtime_error("cannot open " + path);
+        Envelope e;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.empty() || line[0] == '#') continue;
+            std::istringstream ss(line);
+            std::string a, b, c, d;
+            if (!std::getline(ss, a, ',') || !std::getline(ss, b, ',') || !std::getline(ss, c, ',') || !std::getline(ss, d, ',')) continue;
+            try {
+                double const v = std::stod(a);
+                e.v.push_back(v);
+                e.ay.push_back(std::stod(b));
+                e.ax_acc.push_back(std::stod(c));
+                e.ax_dec.push_back(std::stod(d));
+            } catch (std::exception const &) {// header line
+            }
+        }
+        if (e.v.size() < 2) throw std::runtime_error("envelope file needs at least two rows: " + path);
+        return e;
+    }
+
+    void write_envelope_csv(Envelope const &e, std::string const &path) {
+        std::ofstream out(path);
+        if (!out) throw std::runtime_error("cannot write " + path);
+        out << "# speed [m/s], max lateral accel [m/s^2], max tire force/mass accelerating and braking [m/s^2]\n";
+        out << "v,ay,ax_acc,ax_dec\n";
+        for (std::size_t i = 0; i < e.v.size(); ++i) out << e.v[i] << ',' << e.ay[i] << ',' << e.ax_acc[i] << ',' << e.ax_dec[i] << '\n';
+    }
+
     auto solve(Track const &track, SolverParameters const &sp) -> Result {
         vehicle_model::validate_parameters(sp.vehicle);
-        Car const car{sp.vehicle, sp.grip_scale_lateral, sp.grip_scale_longitudinal};
+        Car const car{sp.vehicle, sp.grip_scale_lateral, sp.grip_scale_longitudinal, sp.envelope ? &*sp.envelope : nullptr};
         std::size_t const n = track.s.size();
         double const ds = track.ds;
 
