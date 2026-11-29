@@ -1,0 +1,74 @@
+#include "lapsim.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+
+using namespace lapsim;
+
+static int failures = 0;
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                                                \
+            ++failures;                                                                                                \
+        }                                                                                                              \
+    } while (0)
+#define NEAR(a, b, tol) CHECK(std::abs((a) - (b)) <= (tol))
+
+static void accel_and_skidpad_match_transient_model() {
+    SolverParameters p;
+    NEAR(solve(straight(75.0, 0.1), p).lap_time, 3.485, 0.03);// transient model with slip-controlled launch
+    NEAR(solve(circle(9.125, 0.25), p).lap_time, 4.818, 0.03);// transient model steady state
+}
+
+static void speed_never_exceeds_limits() {
+    SolverParameters p;
+    auto const r = solve(straight(300.0, 0.25), p);
+    double const vtop = p.vehicle.max_motor_speed / p.vehicle.gear_ratio * p.vehicle.wheel_radius;
+    CHECK(r.v.front() == 0.0);
+    for (std::size_t i = 1; i < r.v.size(); ++i) {
+        CHECK(r.v[i] <= vtop + 1e-9);
+        CHECK(r.v[i] >= r.v[i - 1] - 1e-9);// flat-out straight only ever speeds up
+    }
+}
+
+static void resampled_circle_has_right_curvature() {
+    std::vector<Point> pts;
+    for (int i = 0; i < 72; ++i) pts.push_back({20.0 * std::cos(i * 0.0872665), 20.0 * std::sin(i * 0.0872665)});
+    auto const t = make_track(pts, true, 1.0);
+    NEAR(t.curvature[10], 1.0 / 20.0, 1e-3);
+    NEAR(t.ds * static_cast<double>(t.s.size()), 2.0 * 3.14159265 * 20.0, 0.5);
+}
+
+static void braking_before_a_hairpin_is_physical() {
+    // straight into a 15 m radius half circle, then a straight again
+    std::vector<Point> pts;
+    for (int i = 0; i <= 150; ++i) pts.push_back({static_cast<double>(i), 0.0});
+    for (int i = 1; i <= 36; ++i) {
+        double const a = i * 3.14159265 / 36.0;
+        pts.push_back({150.0 + 15.0 * std::sin(a), 15.0 - 15.0 * std::cos(a)});
+    }
+    for (int i = 1; i <= 100; ++i) pts.push_back({150.0 - i, 30.0});
+    SolverParameters p;
+    auto const r = solve(make_track(pts, false, 1.0), p);
+    double vmin = 1e9, vmax = 0.0;
+    for (double v : r.v) { vmin = std::min(vmin, v); vmax = std::max(vmax, v); }
+    CHECK(vmin >= 0.0);
+    CHECK(r.v[149] < r.v[100]);// slowing down before the hairpin
+    CHECK(r.lap_time > 10.0 && r.lap_time < 30.0);
+    // decel into the corner stays below what tires can give at this speed (about 3 g)
+    for (std::size_t i = 1; i < r.v.size(); ++i) {
+        double const a = (r.v[i - 1] * r.v[i - 1] - r.v[i] * r.v[i]) / 2.0;
+        CHECK(a < 3.0 * 9.81);
+    }
+}
+
+int main() {
+    accel_and_skidpad_match_transient_model();
+    speed_never_exceeds_limits();
+    resampled_circle_has_right_curvature();
+    braking_before_a_hairpin_is_physical();
+    std::printf(failures ? "%d FAILURES\n" : "lapsim tests passed\n", failures);
+    return failures != 0;
+}
