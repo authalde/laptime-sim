@@ -56,31 +56,28 @@ static double max_lateral(Parameters const &p, double v) {
     return lo;
 }
 
-/** Largest tire force per mass on a straight, using a per-wheel slip controller with unlimited motors. */
+/** Largest tire force per mass on a straight: ramp the same motor torque on all four wheels slowly up (or down for
+ * braking) and keep the peak total longitudinal force. The ramp is slow compared to the wheel dynamics, so the force
+ * follows the torque until the tires reach their peak; recording stops once the force has clearly dropped. */
 static double max_tire_force(Parameters p, double v, double sign) {
     p.max_motor_torque = 300.0;
     p.max_power_total = 0.0;
     p.max_motor_speed = 0.0;
+    State s;
+    set_rolling(s, v, p);
+    Input in;
     double best = 0.0;
-    for (double target : {0.10, 0.12, 0.14, 0.16, 0.18}) {
-        State s;
-        set_rolling(s, v, p);
-        Input in;
-        double sum = 0.0;
-        int count = 0;
-        for (int k = 0; k < 200; ++k) {
-            for (int i = 0; i < 4; ++i) {
-                in.torque_target[i] = std::clamp(800.0 * (sign * target - s.wheel_slip_ratio[i]), -300.0, 300.0);
-            }
-            integrate(0.001, s, in, p);
-            if (k >= 120) {
-                for (double f : s.wheel_force_longitudinal) sum += f;
-                ++count;
-            }
-        }
-        best = std::max(best, sign * sum / count / p.mass);
+    for (int k = 0; k < 300; ++k) {
+        in.torque_target.fill(sign * 0.3 * k);// 300 Nm/s
+        integrate(0.001, s, in, p);
+        s.car.vx = v;// hold the speed: the measurement belongs to this speed, not to one a few m/s higher
+        double force = 0.0;
+        for (double f : s.wheel_force_longitudinal) force += f;
+        force *= sign;
+        best = std::max(best, force);
+        if (best > 1.0 && force < 0.9 * best) break;
     }
-    return best;
+    return best / p.mass;
 }
 
 int main(int argc, char **argv) {

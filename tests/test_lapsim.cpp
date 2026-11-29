@@ -16,10 +16,12 @@ static int failures = 0;
     } while (0)
 #define NEAR(a, b, tol) CHECK(std::abs((a) - (b)) <= (tol))
 
-static void accel_and_skidpad_match_transient_model() {
+// The analytic point-mass fallback (no envelope) is no longer calibrated against the transient model, which now uses
+// the team's tire table. These values only guard against accidental changes of the fallback.
+static void analytic_fallback_regression() {
     SolverParameters p;
-    NEAR(solve(straight(75.0, 0.1), p).lap_time, 3.485, 0.03);// transient model with slip-controlled launch
-    NEAR(solve(circle(9.125, 0.25), p).lap_time, 4.818, 0.03);// transient model steady state
+    NEAR(solve(straight(75.0, 0.1), p).lap_time, 3.487, 0.03);
+    NEAR(solve(circle(9.125, 0.25), p).lap_time, 4.817, 0.03);
 }
 
 static void speed_never_exceeds_limits() {
@@ -85,16 +87,16 @@ static void generated_envelope_matches_transient_circles() {
     if (!f) { std::printf("skip: envelope/default.csv missing\n"); return; }
     SolverParameters p;
     p.envelope = read_envelope_csv("envelope/default.csv");
-    NEAR(solve(circle(9.125, 0.25), p).lap_time, 4.818, 0.06);// transient model, skidpad
-    NEAR(solve(circle(20.0, 0.25), p).lap_time, 6.981, 0.10);// transient model, R = 20 m
-    NEAR(solve(circle(40.0, 0.25), p).lap_time, 9.24, 0.12);// transient model, R = 40 m (limit between 27.0 and 27.5 m/s)
+    NEAR(solve(circle(9.125, 0.25), p).lap_time, 4.778, 0.06);// transient model, skidpad (real 4.779 s)
+    NEAR(solve(circle(20.0, 0.25), p).lap_time, 6.793, 0.08);// transient model, R = 20 m
+    NEAR(solve(circle(40.0, 0.25), p).lap_time, 8.976, 0.10);// transient model, R = 40 m
 }
 
 int main() {
     synthetic_envelope_gives_analytic_circle_time();
     envelope_interpolation_clamps();
     generated_envelope_matches_transient_circles();
-    accel_and_skidpad_match_transient_model();
+    analytic_fallback_regression();
     speed_never_exceeds_limits();
     resampled_circle_has_right_curvature();
     braking_before_a_hairpin_is_physical();
