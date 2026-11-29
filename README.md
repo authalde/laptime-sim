@@ -1,10 +1,6 @@
 # laptime-sim
 
 Standalone C++ vehicle model and event tools for our Formula Student car (AWD, four hub motors).
-
-Baseline: 7-DOF double-track model ported from autonomous-system-26, branch
-`feature/improve-simulator-model-AS-0` (commit in `BASELINE_COMMIT`), without ROS/Eigen dependencies.
-
 ## Build and run
 
     make test                      # unit tests
