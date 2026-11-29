@@ -25,3 +25,10 @@ agrees with the transient model within 1 %; on the 75 m run it is about 3 % fast
 envelope is the tire limit while the transient launch is not ideal. Neither is calibrated against real data
 beyond the two events described above. Tracks are plain CSV files, so the real endurance layout can be
 dropped in once we have it.
+
+## Onboard video overlay
+
+`tools/overlay/` reads the telemetry overlay of the onboard videos (throttle, brake, hydraulic pressure, four motor
+torques) with bar measurement and OCR; `analysis/overlay/` holds the extracted series and `summary.md`.
+The extractor handles the 1280x720 and 1920x1080 clips, not the split-screen comparison video. Needs numpy, pillow,
+imageio-ffmpeg and rapidocr-onnxruntime in a Python environment.
