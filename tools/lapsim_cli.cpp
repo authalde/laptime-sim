@@ -2,20 +2,34 @@
 //   lapsim_cli accel [ds]                      75 m from standstill
 //   lapsim_cli skidpad [ds]                    one circle of the FSG skidpad path (R = 9.125 m)
 //   lapsim_cli track <points.csv> <open|closed> [ds] [out.csv]
+// Uses envelope/default.csv (tire grip from the transient model) if it exists; add --analytic for the
+// point-mass model with scale factors instead. Regenerate the envelope with build/make_envelope.
 #include "lapsim.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#include <vector>
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv_in) {
+    // Drop the --analytic flag from the positional arguments.
+    std::vector<char *> kept;
+    bool analytic = false;
+    for (int i = 0; i < argc; ++i) {
+        if (std::string(argv_in[i]) == "--analytic") analytic = true;
+        else kept.push_back(argv_in[i]);
+    }
+    argc = static_cast<int>(kept.size());
+    char **argv = kept.data();
     if (argc < 2) {
-        std::puts("usage: lapsim_cli accel|skidpad|track ...");
+        std::puts("usage: lapsim_cli accel|skidpad|track ... [--analytic]");
         return 2;
     }
     std::string const mode = argv[1];
     lapsim::SolverParameters params;
+    if (!analytic && std::ifstream("envelope/default.csv")) params.envelope = lapsim::read_envelope_csv("envelope/default.csv");
+    std::printf("grip model: %s\n", params.envelope ? "envelope (transient model)" : "analytic point mass");
     lapsim::Track track;
     std::string out;
     if (mode == "accel") {
