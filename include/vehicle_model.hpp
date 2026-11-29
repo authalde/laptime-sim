@@ -31,14 +31,23 @@ namespace vehicle_model {
         double cornering_stiffness_front = 20000.0;// PLACEHOLDER [N/rad per axle], not measured
         double cornering_stiffness_rear = 20000.0;// PLACEHOLDER [N/rad per axle], not measured
         double inertia = 120;// [kg*m^2] PLACEHOLDER (~m*0.69^2), not measured
-        double drag = 1.0;// drag coefficient (times frontal_aera)
+        double drag = 1.595;// drag coefficient (times frontal_aera): CFD EM27-SL-009, 280 N at 60 km/h (assumed speed)
         double rolling_resistance_coefficient = 0.015;// Crr, force = Crr * vertical load (assumed value, not measured)
         double length_front = 1.535 * 133.0 / 256.0;// [m] CG to front axle, from 123/133 kg axle weights
         double length_rear = 1.535 * 123.0 / 256.0;// [m] CG to rear axle
         double frontal_aera = 1.05;// [m^2]
         double max_motor_torque = 23.0;// [Nm] per motor, at the motor shaft (provided)
         double max_motor_speed = 22500.0 * 2.0 * 3.14159265358979323846 / 60.0;// [rad/s] rpm ceiling 22500 (provided); 0 disables
-        double max_power_total = 80000.0;// [W] total mechanical limit over 4 motors (FS rule value); 0 disables
+        double max_power_total = 80000.0;// [W] total drive power limit over 4 motors (FS rule value); 0 disables
+        /** Share of max_power_total reserved for the front axle (the rear gets the rest). */
+        double front_drive_power_fraction = 0.5;
+        /** Include motor copper and speed-dependent losses in the power limit, so the 80 kW are electrical power at
+         * the motor terminals instead of mechanical power. Loss coefficients: V2.1 motor, about 510 V (from the team). */
+        bool enable_motor_losses = false;
+        /** Motor torque is max_motor_torque up to this speed, then falls linearly to motor_torque_at_max_rpm at the
+         * rpm ceiling (max_motor_speed) and is zero above it. Only active if max_motor_speed > 0. */
+        double motor_torque_fade_start_rpm = 14000.0;
+        double motor_torque_at_max_rpm = 15.0;// [Nm]
         double wheel_radius = 0.203;// [m]
         double gear_ratio = 13.72;// 3.43 * 4.0 (provided)
 
@@ -48,8 +57,8 @@ namespace vehicle_model {
         double roll_balance_front = 0.5;
 
         double air_density = 1.2041;// [kg/m^3]
-        double downforce_coefficient = 4.556;// F = 0.5*rho*frontal_aera*v^2*coef; fitted to ~800 N at 60 km/h (provided)
-        double aero_balance_front = 0.5;
+        double downforce_coefficient = 5.336;// F = 0.5*rho*frontal_aera*v^2*coef; CFD EM27-SL-009, 937 N at 60 km/h (assumed speed)
+        double aero_balance_front = 0.567;// CFD front share of the downforce
         double drag_height = 0.25;// [m]
 
         double wheel_inertia = 0.3;// [kg*m^2]
@@ -102,6 +111,20 @@ namespace vehicle_model {
 
     /** @throws std::invalid_argument for invalid parameters. */
     void validate_parameters(Parameters const &parameters);
+
+    /** Copper loss coefficient [W/Nm^2] and speed-dependent loss [W] of one motor (zero if losses are disabled). */
+    struct MotorLoss {
+        double copper_factor{};
+        double speed_loss{};
+    };
+    auto motor_loss(double motor_speed, bool enable_losses) -> MotorLoss;
+
+    /** Largest positive shaft torque of one motor at this speed [rad/s] from the torque envelope alone [Nm]. */
+    auto motor_torque_envelope(double motor_speed, Parameters const &p) -> double;
+
+    /** Total drive force at the wheels at vehicle speed v [m/s] with all four motors at the same speed: torque
+     * envelope and the power limit (per axle budget) applied [N]. Used by the lap time solver. */
+    auto motor_drive_force(double speed, Parameters const &p) -> double;
 
     /** Wheel steering angles (FL, RL, FR, RR) from the equivalent steering angle. */
     auto steering_angles(double steering, Parameters const &p) -> std::array<double, 4>;

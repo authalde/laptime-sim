@@ -37,7 +37,7 @@ static bool holds(Parameters const &p, double v_target, double &worst_err) {
         double const delta = std::atan(wheelbase / R) + 0.15 * radial + 0.8 * heading_err;
         in.steering_angle = std::clamp(delta, -0.6, 0.6);
         double const v = std::hypot(s.car.vx, s.car.vy);
-        double const torque = std::clamp(15.0 * (v_target - v), -p.max_motor_torque, p.max_motor_torque);
+        double const torque = std::clamp(100.0 * (v_target - v), -p.max_motor_torque, p.max_motor_torque);
         in.torque_target.fill(torque);
         integrate(dt, s, in, p);
         if (t > T / 3.0) {// ignore the first lap as settling
@@ -50,6 +50,10 @@ static bool holds(Parameters const &p, double v_target, double &worst_err) {
 
 int main(int argc, char **argv) {
     Parameters p;
+    // Tire limit only: unlimited drive, so that drag and the 80 kW limit cannot end the test at high speed.
+    p.max_motor_torque = 60.0;
+    p.max_power_total = 0.0;
+    p.max_motor_speed = 0.0;
     if (argc > 1) p.tire_road_factor = std::atof(argv[1]);
     if (argc > 2) R = std::atof(argv[2]);
     double best = 0.0, err = 0.0;

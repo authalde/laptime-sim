@@ -1,6 +1,8 @@
 #include "vehicle_model.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 
@@ -49,6 +51,9 @@ namespace vehicle_model {
                 throw std::invalid_argument("vehicle.tire_profile must be sorted by increasing normal_load");
             }
         }
+        fraction("front_drive_power_fraction", parameters.front_drive_power_fraction);
+        nonnegative("motor_torque_at_max_rpm", parameters.motor_torque_at_max_rpm);
+        nonnegative("motor_torque_fade_start_rpm", parameters.motor_torque_fade_start_rpm);
         positive("mass", parameters.mass);
         positive("inertia", parameters.inertia);
         positive("length_front", parameters.length_front);
@@ -84,6 +89,77 @@ namespace vehicle_model {
         fraction("drivetrain_efficiency", parameters.drivetrain_efficiency);
         positive("slip_regularization_speed", parameters.slip_regularization_speed);
         positive("integration_step", parameters.integration_step);
+    }
+
+    auto motor_loss(double motor_speed, bool enable_losses) -> MotorLoss {
+        if (!enable_losses) {
+            return {};
+        }
+        // V2.1 motor, about 510 V DC (loss points supplied by the team, from the motor data sheet simulation):
+        // copper loss = factor * T^2 with a larger factor in field weakening, plus a speed-dependent loss.
+        constexpr double speed_low = 13250.0, speed_middle = 14000.0, speed_high = 22500.0;
+        constexpr double copper_low = 261.0 / (8.7 * 8.7);
+        constexpr double copper_middle = 1889.0 / (22.8 * 22.8);
+        constexpr double copper_high = 2081.0 / (15.0 * 15.0);
+        constexpr double loss_low = 265.0, loss_middle = 315.0, loss_high = 303.0;
+        double const rpm = std::abs(motor_speed) * 60.0 / (2.0 * std::numbers::pi);
+        if (rpm >= speed_high) {
+            return {copper_high, loss_high};
+        }
+        if (rpm >= speed_middle) {
+            double const f = (rpm - speed_middle) / (speed_high - speed_middle);
+            return {std::lerp(copper_middle, copper_high, f), std::lerp(loss_middle, loss_high, f)};
+        }
+        if (rpm >= speed_low) {
+            double const f = (rpm - speed_low) / (speed_middle - speed_low);
+            return {std::lerp(copper_low, copper_middle, f), std::lerp(loss_low, loss_middle, f)};
+        }
+        return {copper_low, loss_low * (rpm / speed_low) * (rpm / speed_low)};
+    }
+
+    auto motor_torque_envelope(double motor_speed, Parameters const &p) -> double {
+        if (p.max_motor_speed <= 0.0) {
+            return p.max_motor_torque;
+        }
+        double const to_rpm = 60.0 / (2.0 * std::numbers::pi);
+        double const rpm = std::abs(motor_speed) * to_rpm;
+        double const max_rpm = p.max_motor_speed * to_rpm;
+        if (rpm <= p.motor_torque_fade_start_rpm) {
+            return p.max_motor_torque;
+        }
+        if (rpm >= max_rpm) {
+            return 0.0;
+        }
+        return std::lerp(p.max_motor_torque, p.motor_torque_at_max_rpm,
+                         (rpm - p.motor_torque_fade_start_rpm) / (max_rpm - p.motor_torque_fade_start_rpm));
+    }
+
+    namespace {
+        /** Torque per motor if `count` motors at the same speed share the electrical budget (envelope applied). */
+        double torque_for_budget(double motor_speed, double budget_per_motor, Parameters const &p) {
+            double const envelope = motor_torque_envelope(motor_speed, p);
+            if (p.max_power_total <= 0.0) {
+                return envelope;
+            }
+            auto const loss = motor_loss(motor_speed, p.enable_motor_losses);
+            double const available = budget_per_motor - loss.speed_loss;
+            if (available <= 0.0) {
+                return 0.0;
+            }
+            double const w = std::abs(motor_speed);
+            // solve w*T + copper*T^2 = available
+            double const t = loss.copper_factor > 0.0
+                                 ? (-w + std::sqrt(w * w + 4.0 * loss.copper_factor * available)) / (2.0 * loss.copper_factor)
+                                 : available / std::max(w, 1e-9);
+            return std::min(envelope, t);
+        }
+    }// namespace
+
+    auto motor_drive_force(double speed, Parameters const &p) -> double {
+        double const motor_speed = std::max(speed, 0.0) / p.wheel_radius * p.gear_ratio;
+        double const front = torque_for_budget(motor_speed, p.max_power_total * p.front_drive_power_fraction / 2.0, p);
+        double const rear = torque_for_budget(motor_speed, p.max_power_total * (1.0 - p.front_drive_power_fraction) / 2.0, p);
+        return 2.0 * (front + rear) * p.gear_ratio * p.drivetrain_efficiency / p.wheel_radius;
     }
 
     auto steering_angles(double steering, Parameters const &p) -> std::array<double, 4> {

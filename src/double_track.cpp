@@ -25,6 +25,51 @@ namespace vehicle_model {
             return d * std::sin(c * std::atan(bs - (e * (bs - std::atan(bs)))));
         }
 
+        /** Scale the positive torques of one axle so that its drive power fits the budget [W]. */
+        void limit_axle_power(std::array<double, 4> &torque, std::array<double, 4> const &speed, std::array<std::size_t, 2> axle,
+                              double budget, bool losses) {
+            double fixed = 0.0, shaft = 0.0, copper = 0.0;
+            for (std::size_t i : axle) {
+                auto const loss = motor_loss(speed.at(i), losses);
+                if (torque.at(i) > 0.0) {
+                    fixed += loss.speed_loss;
+                    shaft += speed.at(i) * torque.at(i);
+                    copper += loss.copper_factor * torque.at(i) * torque.at(i);
+                } else {
+                    // regeneration does not raise the allowance; only its losses count
+                    fixed += std::max(0.0, speed.at(i) * torque.at(i) + loss.copper_factor * torque.at(i) * torque.at(i) + loss.speed_loss);
+                }
+            }
+            double const available = std::max(0.0, budget - fixed);
+            if (shaft + copper <= available) {
+                return;
+            }
+            double scale = 0.0;
+            if (available > 0.0) {
+                scale = copper > 0.0 ? (-shaft + std::sqrt(shaft * shaft + 4.0 * copper * available)) / (2.0 * copper)
+                                     : available / shaft;
+            }
+            for (std::size_t i : axle) {
+                if (torque.at(i) > 0.0) {
+                    torque.at(i) *= scale;
+                }
+            }
+        }
+
+        /** Commanded motor torques after the torque envelope and the power limit [Nm]. */
+        auto limited_torques(IntegratedState const &q, Input const &input, Parameters const &p) -> std::array<double, 4> {
+            std::array<double, 4> torque{}, speed{};
+            for (std::size_t i = 0; i < 4; ++i) {
+                speed.at(i) = std::max(q.at(6 + i) * p.gear_ratio, 0.0);
+                torque.at(i) = std::clamp(input.torque_target.at(i), -p.max_motor_torque, motor_torque_envelope(speed.at(i), p));
+            }
+            if (p.max_power_total > 0.0) {
+                limit_axle_power(torque, speed, {0, 2}, p.max_power_total * p.front_drive_power_fraction, p.enable_motor_losses);
+                limit_axle_power(torque, speed, {1, 3}, p.max_power_total * (1.0 - p.front_drive_power_fraction), p.enable_motor_losses);
+            }
+            return torque;
+        }
+
         /** Tire curves of one wheel at its current load (peak mu already scaled for the road). */
         struct WheelTire {
             TireCurve longitudinal, lateral;
@@ -165,6 +210,7 @@ namespace vehicle_model {
 
             double yaw_moment = 0.0;
             IntegratedState derivative{};
+            auto const motor_torques = limited_torques(q, input, p);
 
             for (std::size_t i = 0; i < 4; ++i) {
                 double const cosine = std::cos(angles.at(i));
@@ -195,19 +241,7 @@ namespace vehicle_model {
                 yaw_moment += x.at(i) * body_fy - y.at(i) * body_fx;
 
                 // Limit each motor at its shaft, before applying gearing and efficiency.
-                // Constant torque up to the corner speed, then constant power (total limit shared equally).
-                double torque_limit = p.max_motor_torque;
-                if (p.max_power_total > 0.0) {
-                    double const motor_speed = std::max(q.at(6 + i) * p.gear_ratio, 1.0);// [rad/s]
-                    torque_limit = std::min(torque_limit, p.max_power_total / 4.0 / motor_speed);
-                }
-                double positive_limit = torque_limit;
-                if (p.max_motor_speed > 0.0) {
-                    // Fade driving torque out over the last 2 % below the rpm ceiling.
-                    double const fade = (p.max_motor_speed - q.at(6 + i) * p.gear_ratio) / (0.02 * p.max_motor_speed);
-                    positive_limit *= std::clamp(fade, 0.0, 1.0);
-                }
-                double const motor_torque = std::clamp(input.torque_target.at(i), -torque_limit, positive_limit);
+                double const motor_torque = motor_torques.at(i);
                 double const efficiency = motor_torque >= 0.0 ? p.drivetrain_efficiency : 1.0 / p.drivetrain_efficiency;
                 double const drive_torque = p.gear_ratio * efficiency * motor_torque;
 

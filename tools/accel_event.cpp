@@ -31,6 +31,7 @@ int main(int argc, char **argv) {
     Parameters p;
     if (argc > 1) p.max_power_total = std::atof(argv[1]);
     if (argc > 2) p.tire_road_factor = std::atof(argv[2]);
+    if (argc > 3) p.enable_motor_losses = std::atoi(argv[3]) != 0;
     std::printf("power=%.0f W  road factor=%.3f   (real car: 3.507 s, 34.4 m/s)\n", p.max_power_total, p.tire_road_factor);
     for (double target : {0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.12}) {
         auto r = run(p, target, 200.0);
