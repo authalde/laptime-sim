@@ -29,9 +29,6 @@ dropped in once we have it.
 
 ## Model
 
-The transient model is the 7-DOF AWD double-track model from autonomous-system-26 (branch
-`feature/improve-simulator-model-AS-0`, commit in `BASELINE_COMMIT`) without ROS/Eigen, with these changes:
-
 - Rolling resistance as a constant `Crr * load` instead of linear in speed.
 - Tire forces from the vehicle-dynamics team's MF6.1 fit (7 wheel loads, 250-2500 N), taken from
   `config/simulation/simulation_parameters.yaml` of the branch
