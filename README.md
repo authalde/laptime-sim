@@ -30,9 +30,7 @@ dropped in once we have it.
 ## Model
 
 - Rolling resistance as a constant `Crr * load` instead of linear in speed.
-- Tire forces from the vehicle-dynamics team's MF6.1 fit (7 wheel loads, 250-2500 N), taken from
-  `config/simulation/simulation_parameters.yaml` of the branch
-  `feature/slip-controll-and-power-limiter-for-dual-track-model-AS-0`. These are test-rig values, so one road factor,
+- Tire forces from the vehicle-dynamics team's MF6.1 fit (7 wheel loads, 250-2500 N). These are test-rig values, so one road factor,
   `tire_road_factor = 0.58`, scales them. It is fitted to the skidpad best run (4.779 s; model 4.778 s).
 - Aero from the CFD of design EM27-SL-009 (937 N downforce, 280 N drag, 56.7 % front, assumed to be at 60 km/h; the
   team said the current car is roughly the same): downforce coefficient 5.336, drag coefficient 1.595, front balance 0.567.
